@@ -3,7 +3,7 @@
 Lumen UI is a single-file Roblox (Luau) UI library: a dark sidebar window with tabs, sections, a full set of controls, notifications, live info cards, theming, Lucide icons, JSON configs with auto-save, and a mobile layout.
 
 - Library: `LumenUI.lua`
-- Working example: `Example.lua`
+- Working example: `ExampleUI.lua`
 - Version: `Lumen.Version` (1.0.0)
 
 ---
@@ -32,7 +32,7 @@ Lumen UI is a single-file Roblox (Luau) UI library: a dark sidebar window with t
 ## 1. Quick start
 
 ```lua
-local Lumen = loadstring(readfile("LumenUI.lua"))()
+local Lumen = loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
 
 local Window = Lumen:CreateWindow({
 	Title = "My Script",
@@ -71,11 +71,8 @@ Lumen:LoadAutoConfig()    -- call once, after every element exists
 ## 2. Loading the library
 
 ```lua
--- from a file in your executor workspace
-local Lumen = loadstring(readfile("LumenUI.lua"))()
-
 -- from a URL you host
-local Lumen = loadstring(game:HttpGet("https://your-host/LumenUI.lua"))()
+local Lumen = loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
 ```
 
 The module returns the `Lumen` table. It creates its own `ScreenGui` on first use (via `gethui()`, then `CoreGui`, then `PlayerGui`, whichever works) with a randomized name.
