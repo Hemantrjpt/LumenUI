@@ -4,7 +4,7 @@ Lumen UI is a single-file Roblox (Luau) UI library: a dark sidebar window with t
 
 - Library: `LumenUI.lua`
 - Working example: `Example.lua`
-- Version: `Lumen.Version` (1.0.0)
+- Version: `Lumen.Version` (1.1.0)
 
 ---
 
