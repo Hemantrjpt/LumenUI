@@ -3,22 +3,15 @@
 	Load the library however you host it:
 
 		local Lumen = loadstring(readfile("LumenUI.lua"))()
-		-- or: loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
-]]
---[[
-	Lumen UI - example
-	Load the library however you host it:
-
-		local Lumen = loadstring(readfile("LumenUI.lua"))()
 		-- or: loadstring(game:HttpGet("https://your-host/LumenUI.lua"))()
 ]]
 
 local Lumen = loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
 
 local Window = Lumen:CreateWindow({
-	Title = "Titanic Hub",
-	Subtitle = "dsc.gg/titanichub",
-	Icon = 129352385328090, -- any Lucide name, rbxassetid://..., or number
+	Title = "Example UI",
+	Subtitle = "v1.0",
+	Icon = "zap", -- any Lucide name, rbxassetid://..., or number
 	Size = UDim2.fromOffset(780, 530),
 	ToggleKey = Enum.KeyCode.RightShift,
 	ConfigFolder = "ExampleUI", -- configs live in <workspace>/ExampleUI/configs
@@ -29,17 +22,28 @@ local Window = Lumen:CreateWindow({
 	-- Tap it to reopen the UI, drag it to move it. Put your own asset id in Image.
 	FloatingButton = {
 		Enabled = true, -- set false to disable; leave out to enable on touch devices only
-		Image = 129352385328090, -- e.g. "rbxassetid://1234567890" or 1234567890 (falls back to the window icon)
+		Image = nil, -- e.g. "rbxassetid://1234567890" or 1234567890 (falls back to the window icon)
 		Size = 52,
 	},
 })
+
+-- Always-on strip: title, FPS, ping (+ active Toggle/Hold keybinds). Drag it; position is saved.
+local Hud = Lumen:CreateHud({
+	Title = "Example UI",
+	ShowKeybinds = true,
+	Position = UDim2.fromOffset(16, 16),
+})
+local kills = 0
+Hud:AddField(function()
+	return "Kills " .. kills
+end)
 
 ----------------------------------------------------------------------------
 -- Home
 ----------------------------------------------------------------------------
 local Home = Window:AddTab({ Name = "Home", Icon = "house" })
 
-Home:AddProfileCard({ Sub = "dsc.gg/titanichub" })
+Home:AddProfileCard({ Version = "v1.0" })
 
 -- Sliding images from any direct PNG/JPG link. Replace these placeholder links with your own.
 -- Each entry is a link, or a table with Title / Description / Callback.
@@ -47,21 +51,32 @@ Home:AddCarousel({
 	Height = 170,
 	AutoPlay = true,
 	Interval = 4,
-	Transition = "Fade", -- or "Fade"
+	Transition = "Slide", -- or "Fade"
 	Images = {
 		{
-			Image = "https://i.ibb.co/d4tyhnKr/aotr1.jpg",
+			Image = "https://picsum.photos/seed/lumen1/960/480.jpg",
+			Title = "Welcome",
+			Description = "Swipe, click the arrows, or let it play",
 		},
 		{
-			Image = "https://i.ibb.co/XfCDzBW8/aotr2.jpg",
-			
+			Image = "https://picsum.photos/seed/lumen2/960/480.jpg",
+			Title = "Update 1.0",
+			Description = "Click this slide to run its Callback",
+			Callback = function()
+				Lumen:Notify({ Title = "Slide clicked", Content = "Open a link, run code, anything.", Duration = 3 })
+			end,
 		},
-		"https://i.ibb.co/JjDmbk90/images-3.jpg", -- a plain link works too
+		"https://picsum.photos/seed/lumen3/960/480.jpg", -- a plain link works too
 	},
 })
 
 -- A single banner image
-
+Home:AddImage({
+	Image = "https://picsum.photos/seed/lumen4/960/320.jpg",
+	Height = 110,
+	Title = "Banner",
+	Fit = "Crop", -- "Crop" (fill), "Fit" (whole image) or "Stretch"
+})
 
 Home:AddStatsCard()
 Home:AddServerCard({
@@ -171,9 +186,54 @@ Inputs:AddColorPicker({
 
 local Actions = Main:AddSection({ Title = "Actions", Icon = "mouse-pointer-click" })
 
+-- Tooltip (hover; long-press on mobile), dependencies and disabled state ------------------
+local Logic = Main:AddSection({ Title = "Tooltips and dependencies", Icon = "git-branch" })
+
+Logic:AddToggle({
+	Title = "Advanced options",
+	Description = "Reveals and unlocks the rows below",
+	Tooltip = "Turn this on to show the hidden slider and unlock the locked toggle.",
+	Flag = "Advanced",
+})
+Logic:AddSlider({
+	Title = "Advanced strength",
+	Min = 0,
+	Max = 100,
+	Default = 50,
+	Flag = "AdvancedStrength",
+	ShowIf = "Advanced", -- hidden until the Advanced toggle is on
+})
+Logic:AddToggle({
+	Title = "Locked until Advanced",
+	Tooltip = "Dimmed and non-interactive while Advanced is off.",
+	Flag = "LockedToggle",
+	EnableIf = "Advanced",
+})
+Logic:AddToggle({
+	Title = "Always disabled",
+	Description = "Disabled = true at creation",
+	Disabled = true,
+})
+Logic:AddButton({
+	Title = "Only in Aggressive mode",
+	ShowIf = { "Mode", "Aggressive" }, -- shown only while the Mode dropdown equals "Aggressive"
+	Callback = function()
+		kills += 1
+	end,
+})
+Logic:AddButton({
+	Title = "Unlock when speed > 50",
+	EnableIf = function(flags) -- any function of Lumen.Flags works
+		return (flags.Speed or 0) > 50
+	end,
+})
+
+local Actions = Main:AddSection({ Title = "Actions", Icon = "mouse-pointer-click" })
+
 Actions:AddButton({
 	Title = "Run action",
 	Description = "A standard button",
+	Tooltip = "Runs the action and shows a notification.",
 	Icon = "chevron-right",
 	Callback = function()
 		Lumen:Notify({ Title = "Done", Content = "The action completed.", Type = "success" })
@@ -217,9 +277,9 @@ About:AddButton({
 })
 
 ----------------------------------------------------------------------------
--- Settings (accent color, UI keybind, scale, config manager) - built in
+-- Settings (accent, UI keybind, scale, themes, config manager, import/export) - built in
 ----------------------------------------------------------------------------
-Window:AddSettingsTab()
+Window:AddSettingsTab({ Hud = Hud }) -- theme editor, config import/export, overlay toggle included
 
 -- Call once, after every element exists: loads the autoload config (or the last active one).
 Lumen:LoadAutoConfig()
