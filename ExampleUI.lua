@@ -3,7 +3,7 @@
 	Load the library however you host it:
 
 		local Lumen = loadstring(readfile("LumenUI.lua"))()
-		-- or: loadstring(game:HttpGet("https://your-host/LumenUI.lua"))()
+		-- or: loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
 ]]
 
 local Lumen = loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
@@ -182,6 +182,57 @@ Inputs:AddColorPicker({
 	Callback = function(color)
 		print("Color:", color)
 	end,
+})
+
+-- Dependent dropdowns and refresh button ----------------------------------------------
+local Missions = Main:AddSection({ Title = "Missions", Icon = "target" })
+
+Missions:AddDropdown({
+	Title = "Mission type",
+	Values = { "Missions", "Raids", "Dungeons" },
+	Placeholder = "Select a type",
+	Flag = "MissionType",
+})
+
+-- Its list changes with the dropdown above. Nothing to pick until a type is chosen.
+Missions:AddDropdown({
+	Title = "Objective",
+	DependsOn = "MissionType",
+	Map = {
+		Missions = { "Collect items", "Defeat the boss", "Escort NPC" },
+		Raids = { "Clear waves", "Capture point", "Survive 10 minutes" },
+		Dungeons = { "Find the key", "Clear all rooms" },
+	},
+	WaitText = "Pick a mission type first",
+	Flag = "MissionObjective",
+})
+
+-- A third level: Resolve can compute the list from the parent's value.
+Missions:AddDropdown({
+	Title = "Difficulty",
+	DependsOn = "MissionObjective",
+	Resolve = function(objective)
+		return objective == "Survive 10 minutes" and { "Normal", "Hard", "Nightmare" } or { "Easy", "Normal", "Hard" }
+	end,
+	WaitText = "Pick an objective first",
+	Flag = "MissionDifficulty",
+})
+
+-- Refresh button: re-reads the list on click (and every 5 s while the list is open).
+Missions:AddDropdown({
+	Title = "Target player",
+	Description = "Press the refresh icon to rescan the server",
+	Values = function()
+		local names = {}
+		for _, plr in ipairs(game:GetService("Players"):GetPlayers()) do
+			names[#names + 1] = plr.Name
+		end
+		return names
+	end,
+	Refreshable = true,
+	AutoRefresh = 5,
+	Placeholder = "Select a player",
+	Flag = "TargetPlayer",
 })
 
 local Actions = Main:AddSection({ Title = "Actions", Icon = "mouse-pointer-click" })
