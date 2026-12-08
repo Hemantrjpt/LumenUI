@@ -1,5 +1,5 @@
 --[[
-	Lumen UI  -  v1.0.0
+	Lumen UI  -  v1.1.0
 	A single-file Roblox (Luau) UI library.
 
 	Window, sidebar tabs, sections, search, notifications, profile/stats/server cards,
@@ -23,7 +23,7 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local LocalPlayer = Players.LocalPlayer
 
 local Lumen = {
-	Version = "1.0.0",
+	Version = "1.1.0",
 	Flags = {},
 	Options = {},
 	Windows = {},
@@ -56,6 +56,10 @@ local Theme = {
 	Success = Color3.fromRGB(94, 204, 126),
 	Warning = Color3.fromRGB(240, 180, 60),
 	Danger = Color3.fromRGB(232, 83, 83),
+	-- optional gradient accent (Accent -> Accent2) used on slider fills and the active-tab bar
+	Accent2 = Color3.fromRGB(70, 200, 150),
+	GradientOn = false,
+	Preset = "Lime",
 }
 Lumen.Theme = Theme
 
@@ -77,6 +81,7 @@ local TI = {
 --------------------------------------------------------------------------------
 
 local Binds = {}
+local Gradients = {}
 
 local function Create(class, props, children)
 	local inst = Instance.new(class)
@@ -123,6 +128,27 @@ local function Repaint()
 			end)
 		end
 	end
+	for _, g in ipairs(Gradients) do
+		if g.Parent ~= nil then
+			g.Enabled = Theme.GradientOn == true
+			g.Color = ColorSequence.new(Theme.Accent, Theme.Accent2)
+		end
+	end
+end
+
+-- Accent-colored fill that switches to an Accent -> Accent2 gradient when the theme enables it.
+local function AccentFill(inst)
+	local g = Instance.new("UIGradient")
+	g.Enabled = Theme.GradientOn == true
+	g.Color = ColorSequence.new(Theme.Accent, Theme.Accent2)
+	g.Parent = inst
+	table.insert(Gradients, g)
+	Bind(inst, {
+		BackgroundColor3 = function()
+			return Theme.GradientOn and Color3.new(1, 1, 1) or Theme.Accent
+		end,
+	})
+	return inst
 end
 
 local function Corner(parent, radius)
@@ -434,15 +460,7 @@ function Config:Save(name)
 	if name == "" then
 		return false, "invalid name"
 	end
-	local data = {}
-	for flag, obj in pairs(Lumen.Options) do
-		if not obj.Ignore and obj.Serialize then
-			local ok, value = pcall(obj.Serialize, obj)
-			if ok and value ~= nil then
-				data[flag] = value
-			end
-		end
-	end
+	local data = self:_Collect()
 	local ok, err = pcall(function()
 		EnsureFolders()
 		writefile(ConfigPath(name), HttpService:JSONEncode(data))
@@ -468,6 +486,27 @@ function Config:Load(name)
 	if not ok or type(data) ~= "table" then
 		return false, "config is corrupted"
 	end
+	self:_Apply(data)
+	self.Current = name
+	return true
+end
+
+-- Collects every serializable option into a plain table.
+function Config:_Collect()
+	local data = {}
+	for flag, obj in pairs(Lumen.Options) do
+		if not obj.Ignore and obj.Serialize then
+			local ok, value = pcall(obj.Serialize, obj)
+			if ok and value ~= nil then
+				data[flag] = value
+			end
+		end
+	end
+	return data
+end
+
+-- Applies a table produced by _Collect. Unknown flags are skipped, so configs survive script updates.
+function Config:_Apply(data)
 	self.Loading = true
 	for flag, value in pairs(data) do
 		local obj = Lumen.Options[flag]
@@ -476,7 +515,87 @@ function Config:Load(name)
 		end
 	end
 	self.Loading = false
-	self.Current = name
+	Lumen:_EvalDeps()
+end
+
+-- Base64 (pure Luau, so it works in every executor) ------------------------------
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64Rev = {}
+for i = 1, #B64 do
+	B64Rev[B64:byte(i)] = i - 1
+end
+
+local function B64Encode(data)
+	local out = {}
+	for i = 1, #data, 3 do
+		local a, b, c = data:byte(i, i + 2)
+		local n = bit32.lshift(a, 16) + bit32.lshift(b or 0, 8) + (c or 0)
+		local c1 = bit32.rshift(n, 18) % 64
+		local c2 = bit32.rshift(n, 12) % 64
+		local c3 = bit32.rshift(n, 6) % 64
+		local c4 = n % 64
+		out[#out + 1] = B64:sub(c1 + 1, c1 + 1)
+			.. B64:sub(c2 + 1, c2 + 1)
+			.. (b and B64:sub(c3 + 1, c3 + 1) or "=")
+			.. (c and B64:sub(c4 + 1, c4 + 1) or "=")
+	end
+	return table.concat(out)
+end
+
+local function B64Decode(text)
+	text = text:gsub("[^%w%+/=]", "")
+	local out = {}
+	for i = 1, #text, 4 do
+		local a, b, c, d = text:byte(i, i + 3)
+		local va, vb = B64Rev[a], B64Rev[b]
+		if va == nil or vb == nil then
+			return nil
+		end
+		local vc, vd = c and B64Rev[c], d and B64Rev[d]
+		local n = bit32.lshift(va, 18) + bit32.lshift(vb, 12) + bit32.lshift(vc or 0, 6) + (vd or 0)
+		out[#out + 1] = string.char(bit32.rshift(n, 16) % 256)
+		if vc then
+			out[#out + 1] = string.char(bit32.rshift(n, 8) % 256)
+		end
+		if vd then
+			out[#out + 1] = string.char(n % 256)
+		end
+	end
+	return table.concat(out)
+end
+
+local EXPORT_PREFIX = "LUMEN1:"
+
+-- Returns a shareable string for the current settings. Window size/position is left out.
+function Config:Export()
+	local data = self:_Collect()
+	for flag in pairs(data) do
+		if flag:sub(1, 12) == "Lumen_Window" then
+			data[flag] = nil
+		end
+	end
+	return EXPORT_PREFIX .. B64Encode(HttpService:JSONEncode(data))
+end
+
+-- Applies a string made by Config:Export. Returns true, or false + reason.
+function Config:Import(text)
+	if type(text) ~= "string" then
+		return false, "no text given"
+	end
+	text = text:gsub("%s", "")
+	if text:sub(1, #EXPORT_PREFIX) ~= EXPORT_PREFIX then
+		return false, "not a Lumen config string"
+	end
+	local json = B64Decode(text:sub(#EXPORT_PREFIX + 1))
+	if not json then
+		return false, "string is damaged"
+	end
+	local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
+	if not ok or type(data) ~= "table" then
+		return false, "string is damaged"
+	end
+	self:_Apply(data)
+	Lumen:_Changed()
 	return true
 end
 
@@ -548,6 +667,9 @@ end
 
 -- Called by every option when the user changes it. Debounced so dragging a slider is one write.
 function Lumen:_Changed()
+	if self._EvalDeps then
+		self:_EvalDeps()
+	end
 	if Config.Loading or not Config.AutoSave or not FsOK() then
 		return
 	end
@@ -762,6 +884,143 @@ function Lumen:SetAccent(color)
 	Repaint()
 end
 
+-- Theme presets -------------------------------------------------------------------
+
+local function RGB(r, g, b)
+	return Color3.fromRGB(r, g, b)
+end
+
+Lumen.ThemeOrder = { "Lime", "Midnight", "Ocean", "Rose", "Light" }
+Lumen.Themes = {
+	Lime = {
+		Background = RGB(29, 29, 31), Sidebar = RGB(25, 25, 27), Card = RGB(34, 34, 36),
+		Element = RGB(42, 42, 45), ElementHover = RGB(51, 51, 55), Stroke = RGB(52, 52, 56),
+		Text = RGB(240, 240, 243), SubText = RGB(150, 150, 158), Muted = RGB(104, 104, 112),
+		ToggleOff = RGB(66, 66, 72), Accent = RGB(158, 222, 52), Accent2 = RGB(70, 200, 150),
+	},
+	Midnight = {
+		Background = RGB(14, 15, 22), Sidebar = RGB(11, 12, 18), Card = RGB(19, 20, 29),
+		Element = RGB(26, 28, 40), ElementHover = RGB(34, 37, 53), Stroke = RGB(38, 41, 58),
+		Text = RGB(232, 234, 246), SubText = RGB(138, 143, 168), Muted = RGB(92, 97, 120),
+		ToggleOff = RGB(48, 51, 70), Accent = RGB(124, 140, 255), Accent2 = RGB(190, 120, 255),
+	},
+	Ocean = {
+		Background = RGB(15, 24, 30), Sidebar = RGB(12, 20, 25), Card = RGB(20, 31, 38),
+		Element = RGB(27, 41, 50), ElementHover = RGB(35, 53, 64), Stroke = RGB(40, 58, 70),
+		Text = RGB(230, 244, 248), SubText = RGB(135, 164, 176), Muted = RGB(92, 118, 130),
+		ToggleOff = RGB(48, 68, 80), Accent = RGB(56, 200, 220), Accent2 = RGB(80, 140, 255),
+	},
+	Rose = {
+		Background = RGB(30, 24, 27), Sidebar = RGB(25, 20, 23), Card = RGB(36, 29, 33),
+		Element = RGB(45, 36, 41), ElementHover = RGB(55, 44, 50), Stroke = RGB(62, 49, 56),
+		Text = RGB(246, 238, 241), SubText = RGB(165, 146, 154), Muted = RGB(118, 100, 108),
+		ToggleOff = RGB(74, 60, 67), Accent = RGB(240, 96, 140), Accent2 = RGB(255, 160, 90),
+	},
+	Light = {
+		Background = RGB(242, 243, 246), Sidebar = RGB(232, 234, 238), Card = RGB(250, 250, 252),
+		Element = RGB(255, 255, 255), ElementHover = RGB(238, 240, 244), Stroke = RGB(212, 215, 222),
+		Text = RGB(28, 30, 36), SubText = RGB(98, 103, 114), Muted = RGB(146, 151, 162),
+		ToggleOff = RGB(196, 200, 208), Accent = RGB(76, 146, 255), Accent2 = RGB(140, 100, 255),
+	},
+}
+
+-- keys a theme owns (Accent is handled separately: it has its own picker + config flag)
+local ThemeKeys = {
+	"Background", "Sidebar", "Card", "Element", "ElementHover", "Stroke",
+	"Text", "SubText", "Muted", "ToggleOff",
+}
+
+-- Applies a built-in preset. The accent goes through the Accent picker so it's saved like any change.
+function Lumen:ApplyTheme(name)
+	local preset = self.Themes[name]
+	if not preset then
+		return false
+	end
+	for _, k in ipairs(ThemeKeys) do
+		Theme[k] = preset[k]
+	end
+	Theme.Accent2 = preset.Accent2
+	Theme.Preset = name
+	self:SetAccent(preset.Accent)
+	local accent = self.Options.Lumen_Accent
+	if accent and accent.Set then
+		accent:Set(preset.Accent, true)
+	end
+	if self._themeSync then
+		self._themeSync()
+	end
+	self:_Changed()
+	return true
+end
+
+-- Registers a user-made preset (also usable from scripts).
+function Lumen:AddTheme(name, colors)
+	local base = {}
+	for k, v in pairs(self.Themes.Lime) do
+		base[k] = v
+	end
+	for k, v in pairs(colors) do
+		base[k] = v
+	end
+	if not self.Themes[name] then
+		table.insert(self.ThemeOrder, name)
+	end
+	self.Themes[name] = base
+	if self._themeSync then
+		self._themeSync(true)
+	end
+end
+
+local function ColorToList(c)
+	return { math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5) }
+end
+
+local function ListToColor(t)
+	if type(t) == "table" and #t >= 3 then
+		return RGB(t[1], t[2], t[3])
+	end
+end
+
+-- Pseudo-option so the theme travels with every config (Accent is stored by Lumen_Accent).
+function Lumen:_RegisterTheme()
+	if self.Options.Lumen_Theme then
+		return
+	end
+	self.Options.Lumen_Theme = {
+		Type = "Theme",
+		Serialize = function()
+			local colors = {}
+			for _, k in ipairs(ThemeKeys) do
+				colors[k] = ColorToList(Theme[k])
+			end
+			return {
+				Preset = Theme.Preset,
+				Gradient = Theme.GradientOn,
+				Accent2 = ColorToList(Theme.Accent2),
+				Colors = colors,
+			}
+		end,
+		Deserialize = function(_, data)
+			if type(data) ~= "table" then
+				return
+			end
+			for _, k in ipairs(ThemeKeys) do
+				local c = ListToColor(data.Colors and data.Colors[k])
+				if c then
+					Theme[k] = c
+				end
+			end
+			Theme.Accent2 = ListToColor(data.Accent2) or Theme.Accent2
+			Theme.GradientOn = data.Gradient == true
+			Theme.Preset = type(data.Preset) == "string" and data.Preset or "Custom"
+			Repaint()
+			if Lumen._themeSync then
+				Lumen._themeSync()
+			end
+		end,
+	}
+end
+
 function Lumen:_GetGui()
 	if self._gui and self._gui.Parent then
 		return self._gui
@@ -905,7 +1164,9 @@ function Container:_Next()
 end
 
 function Container:_Register(frame, text)
-	table.insert(self.Tab.Searchable, { Frame = frame, Text = tostring(text or ""):lower(), Section = self.Section })
+	local entry = { Frame = frame, Text = tostring(text or ""):lower(), Section = self.Section }
+	table.insert(self.Tab.Searchable, entry)
+	return entry
 end
 
 function Container:_Row(height)
@@ -963,8 +1224,187 @@ local function InitFire(obj)
 	end)
 end
 
+-- Tooltips ------------------------------------------------------------------------
+
+local Tip
+
+local function GetTip()
+	if Tip and Tip.Frame.Parent then
+		return Tip
+	end
+	local f = Create("Frame", {
+		Name = "Tooltip",
+		AutomaticSize = Enum.AutomaticSize.XY,
+		Size = UDim2.fromOffset(0, 0),
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 900,
+		Parent = Lumen:_GetGui(),
+	})
+	Bind(f, { BackgroundColor3 = "Card" })
+	Corner(f, 6)
+	Stroke(f, "Stroke")
+	Pad(f, 9, 6, 9, 6)
+	local t = Label(f, "", 12, Fonts.Regular, "Text", {
+		AutomaticSize = Enum.AutomaticSize.XY,
+		Size = UDim2.fromOffset(0, 0),
+		TextWrapped = true,
+		TextTruncate = Enum.TextTruncate.None,
+		ZIndex = 901,
+	})
+	Create("UISizeConstraint", { MaxSize = Vector2.new(240, math.huge), Parent = t })
+	Tip = { Frame = f, Text = t }
+	return Tip
+end
+
+local function PlaceTip(x, y)
+	local tip = GetTip()
+	local vp = tip.Frame.Parent.AbsoluteSize
+	local size = tip.Frame.AbsoluteSize
+	tip.Frame.Position = UDim2.fromOffset(
+		math.clamp(x, 6, math.max(6, vp.X - size.X - 6)),
+		math.clamp(y, 6, math.max(6, vp.Y - size.Y - 6))
+	)
+end
+
+local function ShowTip(text, x, y)
+	local tip = GetTip()
+	tip.Text.Text = text
+	tip.Frame.Visible = true
+	PlaceTip(x, y)
+	-- size is computed a frame later, so clamp again once it exists
+	task.defer(PlaceTip, x, y)
+end
+
+local function HideTip()
+	if Tip and Tip.Frame.Parent then
+		Tip.Frame.Visible = false
+	end
+end
+
+-- Hover popup on desktop, long-press on touch.
+local function AttachTooltip(row, getText)
+	local token = 0
+	row.MouseEnter:Connect(function()
+		token += 1
+		local mine = token
+		task.delay(0.45, function()
+			local text = getText()
+			if mine == token and text and text ~= "" then
+				local m = UserInputService:GetMouseLocation()
+				ShowTip(text, m.X + 14, m.Y + 18)
+			end
+		end)
+	end)
+	row.MouseMoved:Connect(function()
+		if Tip and Tip.Frame.Visible then
+			local m = UserInputService:GetMouseLocation()
+			PlaceTip(m.X + 14, m.Y + 18)
+		end
+	end)
+	row.MouseLeave:Connect(function()
+		token += 1
+		HideTip()
+	end)
+	row.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		token += 1
+		local mine = token
+		task.delay(0.5, function()
+			local text = getText()
+			if mine == token and text and text ~= "" then
+				ShowTip(text, row.AbsolutePosition.X + 12, row.AbsolutePosition.Y + row.AbsoluteSize.Y + 4)
+				task.delay(2.5, function()
+					if mine == token then
+						HideTip()
+					end
+				end)
+			end
+		end)
+	end)
+	row.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch and input.UserInputState == Enum.UserInputState.Change then
+			-- finger moved: it's a scroll, not a long press
+			token += 1
+		end
+	end)
+	row.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch then
+			local mine = token
+			task.delay(1.8, function()
+				if mine == token then
+					HideTip()
+				end
+			end)
+		end
+	end)
+end
+
+-- Dependencies (ShowIf / EnableIf) --------------------------------------------------
+
+local Deps = {}
+
+local function Truthy(v)
+	if type(v) == "table" then
+		return next(v) ~= nil
+	end
+	return v ~= nil and v ~= false
+end
+
+-- spec: "Flag" | "!Flag" | { "Flag", Value } | { Flag = "x", Value = v, Not = true } | function(flags) -> boolean
+local function TestDep(spec)
+	local kind = type(spec)
+	if kind == "function" then
+		local ok, res = pcall(spec, Lumen.Flags)
+		return ok and res and true or false
+	elseif kind == "string" then
+		local negate = spec:sub(1, 1) == "!"
+		local result = Truthy(Lumen.Flags[negate and spec:sub(2) or spec])
+		return result ~= negate
+	elseif kind == "table" then
+		local flag = spec.Flag or spec[1]
+		local want = spec.Value
+		if want == nil then
+			want = spec[2]
+		end
+		local v = Lumen.Flags[flag]
+		local result
+		if want == nil then
+			result = Truthy(v)
+		elseif type(v) == "table" then
+			result = v[want] == true or table.find(v, want) ~= nil
+		else
+			result = v == want
+		end
+		if spec.Not then
+			result = not result
+		end
+		return result
+	end
+	return true
+end
+
+function Lumen:_EvalDeps()
+	for i = #Deps, 1, -1 do
+		local d = Deps[i]
+		if not d.obj.Row or d.obj.Row.Parent == nil then
+			table.remove(Deps, i)
+		else
+			if d.show ~= nil then
+				d.obj:SetVisible(TestDep(d.show))
+			end
+			if d.enable ~= nil then
+				d.obj:SetDisabled(not TestDep(d.enable))
+			end
+		end
+	end
+end
+
 local function Finish(obj, cfg, container, row, title)
 	obj.Row = row
+	obj.Title = cfg.Title
 	if type(cfg.Callback) == "function" then
 		local userCallback = cfg.Callback
 		obj.Callback = function(...)
@@ -972,12 +1412,34 @@ local function Finish(obj, cfg, container, row, title)
 			return userCallback(...)
 		end
 	end
-	container:_Register(row, (cfg.Title or "") .. " " .. (cfg.Description or ""))
+	obj._entry = container:_Register(row, (cfg.Title or "") .. " " .. (cfg.Description or ""))
 	if cfg.Flag then
 		obj.Flag = cfg.Flag
 		obj.Ignore = cfg.IgnoreConfig
 		Lumen.Options[cfg.Flag] = obj
 		Lumen.Flags[cfg.Flag] = obj.Value
+	end
+
+	-- Dimmed, input-blocking overlay used for the disabled state.
+	local lock = Create("TextButton", {
+		Name = "Lock",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 0.4,
+		BorderSizePixel = 0,
+		AutoButtonColor = false,
+		Text = "",
+		Visible = false,
+		ZIndex = 50,
+		Parent = row,
+	})
+	Bind(lock, { BackgroundColor3 = "Background" })
+	Corner(lock, 8)
+
+	obj.Disabled = false
+	function obj:SetDisabled(state)
+		state = state == true
+		obj.Disabled = state
+		lock.Visible = state
 	end
 	function obj:SetTitle(text)
 		if title then
@@ -985,7 +1447,11 @@ local function Finish(obj, cfg, container, row, title)
 		end
 	end
 	function obj:SetVisible(state)
+		obj._entry.Hidden = not state
 		row.Visible = state
+	end
+	function obj:SetTooltip(text)
+		cfg.Tooltip = text
 	end
 	function obj:Destroy()
 		row:Destroy()
@@ -993,6 +1459,21 @@ local function Finish(obj, cfg, container, row, title)
 			Lumen.Options[obj.Flag] = nil
 			Lumen.Flags[obj.Flag] = nil
 		end
+	end
+
+	if cfg.Tooltip then
+		AttachTooltip(row, function()
+			return cfg.Tooltip
+		end)
+	end
+	if cfg.Disabled then
+		obj:SetDisabled(true)
+	end
+	if cfg.ShowIf ~= nil or cfg.EnableIf ~= nil then
+		table.insert(Deps, { obj = obj, show = cfg.ShowIf, enable = cfg.EnableIf })
+		task.defer(function()
+			Lumen:_EvalDeps()
+		end)
 	end
 end
 
@@ -1283,7 +1764,7 @@ function Container:AddSlider(cfg)
 	Bind(track, { BackgroundColor3 = "ToggleOff" })
 	Corner(track, 3)
 	local fill = Create("Frame", { Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, Parent = track })
-	Bind(fill, { BackgroundColor3 = "Accent" })
+	AccentFill(fill)
 	Corner(fill, 3)
 	local knob = Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1703,7 +2184,7 @@ function Container:AddTextbox(cfg)
 	Bind(box, { TextColor3 = "Text", PlaceholderColor3 = "Muted" })
 	Pad(box, 8, 0, 8, 0)
 
-	local obj = { Type = "Textbox", Value = box.Text }
+	local obj = { Type = "Textbox", Value = box.Text, Input = box }
 
 	function obj:Set(v, silent)
 		v = tostring(v == nil and "" or v)
@@ -1795,7 +2276,7 @@ function Container:AddKeybind(cfg)
 	Pad(btn, 10, 0, 10, 0)
 	btn.Size = UDim2.new(0, 0, 0, 26)
 
-	local obj = { Type = "Keybind", Value = key, Active = false }
+	local obj = { Type = "Keybind", Value = key, Active = false, Mode = mode }
 	local listening = false
 
 	function obj:Set(k, silent)
@@ -2890,8 +3371,8 @@ function Tab:_Filter(query)
 	for _, e in ipairs(self.Searchable) do
 		local titleHit = e.Section and query ~= "" and e.Section.Title:lower():find(query, 1, true) ~= nil
 		local show = query == "" or titleHit or e.Text:find(query, 1, true) ~= nil
-		e.Frame.Visible = show
-		if show and e.Section then
+		e.Frame.Visible = show and not e.Hidden
+		if show and not e.Hidden and e.Section then
 			shown[e.Section] = true
 		end
 	end
@@ -3339,7 +3820,7 @@ function Window:AddTab(cfg)
 		BackgroundTransparency = 1,
 		Parent = btn,
 	})
-	Bind(tab._bar, { BackgroundColor3 = "Accent" })
+	AccentFill(tab._bar)
 	Corner(tab._bar, 2)
 	tab._icon = Icon(btn, cfg.Icon, 16, "SubText", {
 		AnchorPoint = Vector2.new(0, 0.5),
@@ -3442,6 +3923,168 @@ function Window:AddSettingsTab(cfg)
 			window:SetScale(v)
 		end,
 	})
+	if cfg.Hud then
+		ui:AddToggle({
+			Title = "Overlay",
+			Description = "Show the FPS / ping strip",
+			Default = cfg.Hud.Visible,
+			Flag = "Lumen_HudVisible",
+			Callback = function(v)
+				cfg.Hud:SetVisible(v)
+			end,
+		})
+	end
+
+	-- Theme ---------------------------------------------------------------
+	local th = tab:AddSection({ Title = "Theme", Icon = "paintbrush" })
+	local syncing = false
+	local pickers = {}
+
+	local function currentPreset()
+		return Lumen.Themes[Theme.Preset] and Theme.Preset or nil
+	end
+	local presetDD = th:AddDropdown({
+		Title = "Preset",
+		Description = "Custom colors below switch this to Custom",
+		Values = Lumen.ThemeOrder,
+		Default = currentPreset(),
+		Placeholder = "Custom",
+		Searchable = false,
+		IgnoreConfig = true,
+		Callback = function(v)
+			if syncing or type(v) ~= "string" or v == Theme.Preset then
+				return
+			end
+			Lumen:ApplyTheme(v)
+		end,
+	})
+
+	local function markCustom()
+		Theme.Preset = "Custom"
+		syncing = true
+		presetDD:Set(nil, true)
+		syncing = false
+		Lumen:_Changed()
+	end
+
+	local editable = {
+		{ "Background", "Window background" },
+		{ "Sidebar", "Sidebar" },
+		{ "Card", "Cards" },
+		{ "Element", "Controls" },
+		{ "Stroke", "Borders" },
+		{ "Text", "Text" },
+		{ "SubText", "Secondary text" },
+	}
+	for _, def in ipairs(editable) do
+		local key = def[1]
+		pickers[key] = th:AddColorPicker({
+			Title = def[2],
+			Default = Theme[key],
+			IgnoreConfig = true,
+			Callback = function(c)
+				if syncing or Theme[key] == c then
+					return
+				end
+				local patch = { [key] = c }
+				if key == "Element" then
+					local lum = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
+					patch.ElementHover = c:Lerp(lum > 0.5 and Color3.new(0, 0, 0) or Color3.new(1, 1, 1), 0.07)
+				end
+				Lumen:SetTheme(patch)
+				markCustom()
+			end,
+		})
+	end
+
+	local gradToggle = th:AddToggle({
+		Title = "Gradient accent",
+		Description = "Blend the accent into a second color on sliders and the tab bar",
+		Default = Theme.GradientOn,
+		Flag = "Lumen_ThemeGradient",
+		IgnoreConfig = true,
+		Callback = function(v)
+			if syncing or Theme.GradientOn == v then
+				return
+			end
+			Theme.GradientOn = v
+			Lumen:SetTheme({})
+			Lumen:_Changed()
+		end,
+	})
+	local accent2 = th:AddColorPicker({
+		Title = "Second accent color",
+		Default = Theme.Accent2,
+		IgnoreConfig = true,
+		EnableIf = "Lumen_ThemeGradient",
+		Callback = function(c)
+			if syncing or Theme.Accent2 == c then
+				return
+			end
+			Theme.Accent2 = c
+			Lumen:SetTheme({})
+			Lumen:_Changed()
+		end,
+	})
+
+	Lumen._themeSync = function(listChanged)
+		syncing = true
+		if listChanged then
+			presetDD:Refresh(Lumen.ThemeOrder, false)
+		end
+		presetDD:Set(currentPreset(), true)
+		for key, picker in pairs(pickers) do
+			picker:Set(Theme[key], true)
+		end
+		gradToggle:Set(Theme.GradientOn, true)
+		accent2:Set(Theme.Accent2, true)
+		syncing = false
+		Lumen:_EvalDeps()
+	end
+
+	-- Share (import / export) ------------------------------------------------
+	local function addShare()
+		local sh = tab:AddSection({ Title = "Share", Icon = "share-2" })
+		local box = sh:AddTextbox({
+			Title = "Config string",
+			Description = "Export fills this box. Paste a string here to import",
+			Placeholder = "LUMEN1:...",
+			IgnoreConfig = true,
+		})
+		sh:AddButtonRow({
+			{
+				Title = "Export",
+				Icon = "upload",
+				Callback = function()
+					local str = Config:Export()
+					box:Set(str, true)
+					local copied = false
+					if type(setclipboard) == "function" then
+						copied = pcall(setclipboard, str)
+					end
+					Lumen:Notify({
+						Title = "Export",
+						Content = copied and "Config string copied to the clipboard."
+							or "Copy the string from the box (clipboard isn't available here).",
+						Type = copied and "success" or "info",
+					})
+				end,
+			},
+			{
+				Title = "Import",
+				Icon = "download",
+				Callback = function()
+					local text = box.Input and box.Input.Text or box.Value
+					local ok, err = Config:Import(text)
+					Lumen:Notify({
+						Title = "Import",
+						Content = ok and "Config applied." or ("Couldn't import: " .. tostring(err)),
+						Type = ok and "success" or "error",
+					})
+				end,
+			},
+		})
+	end
 
 	local cs = tab:AddSection({ Title = "Configuration", Icon = "save" })
 	if not FsOK() then
@@ -3583,6 +4226,7 @@ function Window:AddSettingsTab(cfg)
 			end,
 		},
 	})
+	addShare()
 	return tab
 end
 
@@ -3591,6 +4235,7 @@ function Lumen:CreateWindow(cfg)
 	local gui = self:_GetGui()
 
 	Config.Folder = cfg.ConfigFolder or Config.Folder
+	self:_RegisterTheme()
 	if cfg.AutoSave ~= nil then
 		Config.AutoSave = cfg.AutoSave
 	end
@@ -4091,7 +4736,290 @@ function Lumen:CreateWindow(cfg)
 	return window
 end
 
+--------------------------------------------------------------------------------
+-- HUD / watermark
+--------------------------------------------------------------------------------
+
+-- Small always-on strip: title, FPS, ping, optional custom fields and an active-keybind list.
+-- Draggable; its position is saved in configs under "Lumen_HudPos".
+function Lumen:CreateHud(cfg)
+	cfg = cfg or {}
+	local gui = self:_GetGui()
+	local hud = { Visible = cfg.Visible ~= false, _conns = {}, _fields = {} }
+
+	local frame = Create("Frame", {
+		Name = "Hud",
+		Position = cfg.Position or UDim2.fromOffset(16, 16),
+		Size = UDim2.fromOffset(0, 28),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BorderSizePixel = 0,
+		Visible = hud.Visible,
+		ZIndex = 20,
+		Parent = gui,
+	})
+	Bind(frame, { BackgroundColor3 = "Card" })
+	Corner(frame, 8)
+	Stroke(frame, "Stroke")
+	local row = Create("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(0, 28),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BorderSizePixel = 0,
+		ZIndex = 21,
+		Parent = frame,
+	})
+	Create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+		Padding = UDim.new(0, 10),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = row,
+	})
+	Pad(row, 12, 0, 12, 0)
+
+	-- thin accent line, inset so it clears the rounded corners
+	local accentLine = Create("Frame", {
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -20, 0, 2),
+		BorderSizePixel = 0,
+		ZIndex = 22,
+		Parent = frame,
+	})
+	AccentFill(accentLine)
+
+	local order = 0
+	local function segment(text, key, bold)
+		order += 1
+		return Label(row, text, 12, bold and Fonts.SemiBold or Fonts.Medium, key, {
+			Size = UDim2.fromOffset(0, 28),
+			AutomaticSize = Enum.AutomaticSize.X,
+			TextTruncate = Enum.TextTruncate.None,
+			LayoutOrder = order,
+			ZIndex = 21,
+		})
+	end
+	local function divider()
+		order += 1
+		local d = Create("Frame", {
+			Size = UDim2.fromOffset(1, 12),
+			BorderSizePixel = 0,
+			LayoutOrder = order,
+			ZIndex = 21,
+			Parent = row,
+		})
+		Bind(d, { BackgroundColor3 = "Stroke" })
+		return d
+	end
+
+	local title = segment(cfg.Title or "Lumen", "Accent", true)
+	local fpsLabel, pingLabel
+	if cfg.ShowFps ~= false then
+		divider()
+		fpsLabel = segment("-- fps", "Text")
+	end
+	if cfg.ShowPing ~= false then
+		divider()
+		pingLabel = segment("-- ms", "Text")
+	end
+
+	-- Key list under the strip.
+	local keyFrame
+	local keyLines = {}
+	if cfg.ShowKeybinds then
+		keyFrame = Create("Frame", {
+			Name = "HudKeybinds",
+			Position = UDim2.new(0, 0, 1, 6),
+			Size = UDim2.fromOffset(0, 0),
+			AutomaticSize = Enum.AutomaticSize.XY,
+			BorderSizePixel = 0,
+			Visible = false,
+			ZIndex = 20,
+			Parent = frame,
+		})
+		Bind(keyFrame, { BackgroundColor3 = "Card" })
+		Corner(keyFrame, 8)
+		Stroke(keyFrame, "Stroke")
+		Pad(keyFrame, 12, 6, 12, 6)
+		Create("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = keyFrame })
+	end
+
+	local function refreshKeys()
+		if not keyFrame then
+			return
+		end
+		local lines = {}
+		for _, obj in pairs(Lumen.Options) do
+			if obj.Type == "Keybind" and obj.Active and obj.Title and obj.Value then
+				lines[#lines + 1] = obj.Title .. "  [" .. KeyName(obj.Value) .. "]"
+			end
+		end
+		table.sort(lines)
+		keyFrame.Visible = #lines > 0 and hud.Visible
+		for i = 1, math.max(#lines, #keyLines) do
+			if lines[i] then
+				if not keyLines[i] then
+					keyLines[i] = Label(keyFrame, "", 12, Fonts.Medium, "Text", {
+						Size = UDim2.fromOffset(0, 16),
+						AutomaticSize = Enum.AutomaticSize.X,
+						TextTruncate = Enum.TextTruncate.None,
+						LayoutOrder = i,
+						ZIndex = 21,
+					})
+				end
+				keyLines[i].Text = lines[i]
+				keyLines[i].Visible = true
+			elseif keyLines[i] then
+				keyLines[i].Visible = false
+			end
+		end
+	end
+
+	-- Live values -------------------------------------------------------------
+	local frames, elapsed, sinceKeys = 0, 0, 0
+	table.insert(
+		hud._conns,
+		RunService.RenderStepped:Connect(function(dt)
+			if not hud.Visible then
+				return
+			end
+			frames += 1
+			elapsed += dt
+			sinceKeys += dt
+			if elapsed >= 0.5 then
+				if fpsLabel then
+					fpsLabel.Text = math.floor(frames / elapsed + 0.5) .. " fps"
+				end
+				if pingLabel then
+					local ok, ping = pcall(function()
+						return StatsService.Network.ServerStatsItem["Data Ping"]:GetValue()
+					end)
+					pingLabel.Text = (ok and math.floor(ping + 0.5) or 0) .. " ms"
+				end
+				for _, f in ipairs(hud._fields) do
+					local ok, text = pcall(f.fn)
+					f.label.Text = ok and tostring(text) or "?"
+				end
+				frames, elapsed = 0, 0
+			end
+			if sinceKeys >= 0.2 then
+				sinceKeys = 0
+				refreshKeys()
+			end
+		end)
+	)
+
+	-- Dragging ------------------------------------------------------------------
+	local dragging, dragStart, startPos
+	if cfg.Draggable ~= false then
+		frame.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				dragStart = input.Position
+				startPos = frame.AbsolutePosition
+			end
+		end)
+		table.insert(
+			hud._conns,
+			UserInputService.InputChanged:Connect(function(input)
+				if
+					dragging
+					and (
+						input.UserInputType == Enum.UserInputType.MouseMovement
+						or input.UserInputType == Enum.UserInputType.Touch
+					)
+				then
+					local vp = gui.AbsoluteSize
+					local delta = input.Position - dragStart
+					local x = math.clamp(startPos.X + delta.X, 0, math.max(0, vp.X - frame.AbsoluteSize.X))
+					local y = math.clamp(startPos.Y + delta.Y, 0, math.max(0, vp.Y - frame.AbsoluteSize.Y))
+					frame.Position = UDim2.fromOffset(x, y)
+				end
+			end)
+		)
+		table.insert(
+			hud._conns,
+			UserInputService.InputEnded:Connect(function(input)
+				if
+					dragging
+					and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch)
+				then
+					dragging = false
+					Lumen:_Changed()
+				end
+			end)
+		)
+	end
+
+	-- API -------------------------------------------------------------------------
+	hud.Frame = frame
+	function hud:SetVisible(state)
+		hud.Visible = state == true
+		frame.Visible = hud.Visible
+		if keyFrame and not hud.Visible then
+			keyFrame.Visible = false
+		end
+	end
+	function hud:Toggle()
+		hud:SetVisible(not hud.Visible)
+	end
+	function hud:SetTitle(text)
+		title.Text = text
+	end
+	-- Adds a custom live segment: hud:AddField(function() return "Kills: " .. kills end)
+	function hud:AddField(fn)
+		divider()
+		local label = segment("...", "Text")
+		table.insert(hud._fields, { fn = fn, label = label })
+		return label
+	end
+	function hud:Destroy()
+		for _, c in ipairs(hud._conns) do
+			c:Disconnect()
+		end
+		frame:Destroy()
+		for i, h in ipairs(Lumen._huds) do
+			if h == hud then
+				table.remove(Lumen._huds, i)
+				break
+			end
+		end
+		if Lumen.Options.Lumen_HudPos and Lumen._hudPrimary == hud then
+			Lumen.Options.Lumen_HudPos = nil
+			Lumen._hudPrimary = nil
+		end
+	end
+
+	Lumen._huds = Lumen._huds or {}
+	table.insert(Lumen._huds, hud)
+
+	-- Position is remembered by the first HUD created.
+	if not Lumen._hudPrimary then
+		Lumen._hudPrimary = hud
+		Lumen.Options.Lumen_HudPos = {
+			Type = "HudPosition",
+			Serialize = function()
+				local p = frame.AbsolutePosition
+				return { math.floor(p.X + 0.5), math.floor(p.Y + 0.5) }
+			end,
+			Deserialize = function(_, v)
+				if type(v) == "table" and tonumber(v[1]) and tonumber(v[2]) then
+					local vp = gui.AbsoluteSize
+					frame.Position = UDim2.fromOffset(
+						math.clamp(v[1], 0, math.max(0, vp.X - 40)),
+						math.clamp(v[2], 0, math.max(0, vp.Y - 40))
+					)
+				end
+			end,
+		}
+	end
+	return hud
+end
+
 function Lumen:Unload()
+	for i = #(self._huds or {}), 1, -1 do
+		self._huds[i]:Destroy()
+	end
+	self._hudPrimary = nil
 	for i = #self.Windows, 1, -1 do
 		self.Windows[i]:Destroy(true)
 	end
@@ -4102,6 +5030,9 @@ function Lumen:Unload()
 	table.clear(self.Options)
 	table.clear(self.Flags)
 	table.clear(Binds)
+	table.clear(Gradients)
+	table.clear(Deps)
+	Tip = nil
 end
 
 return Lumen
