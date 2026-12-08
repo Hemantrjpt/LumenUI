@@ -508,10 +508,22 @@ end
 -- Applies a table produced by _Collect. Unknown flags are skipped, so configs survive script updates.
 function Config:_Apply(data)
 	self.Loading = true
+	local later = {}
 	for flag, value in pairs(data) do
 		local obj = Lumen.Options[flag]
 		if obj and obj.Deserialize and not obj.Ignore then
-			pcall(obj.Deserialize, obj, value)
+			if obj.Dependent then
+				later[#later + 1] = { obj, value }
+			else
+				pcall(obj.Deserialize, obj, value)
+			end
+		end
+	end
+	-- Dependent dropdowns need their parent's value first. Each pass resolves one level of a chain.
+	for _ = 1, 3 do
+		Lumen:_EvalDeps()
+		for _, e in ipairs(later) do
+			pcall(e[1].Deserialize, e[1], e[2])
 		end
 	end
 	self.Loading = false
@@ -1392,6 +1404,9 @@ function Lumen:_EvalDeps()
 		if not d.obj.Row or d.obj.Row.Parent == nil then
 			table.remove(Deps, i)
 		else
+			if d.link then
+				d.link()
+			end
 			if d.show ~= nil then
 				d.obj:SetVisible(TestDep(d.show))
 			end
@@ -1853,7 +1868,16 @@ end
 function Container:AddDropdown(cfg)
 	cfg = cfg or {}
 	local multi = cfg.Multi == true
-	local values = cfg.Values or {}
+	-- Values can be a list or a function returning one (re-run by the refresh button / obj:RefreshValues()).
+	local function fetchValues()
+		if type(cfg.Values) == "function" then
+			local ok, res = pcall(cfg.Values)
+			return ok and type(res) == "table" and res or {}
+		end
+		return cfg.Values or {}
+	end
+	local values = cfg.DependsOn and {} or fetchValues()
+	local refreshable = cfg.Refreshable == true or type(cfg.OnRefresh) == "function"
 	local HH = cfg.Description and 54 or 44
 	local OPT_H = 28
 	local row = self:_Row(HH)
@@ -1868,14 +1892,37 @@ function Container:AddDropdown(cfg)
 	local title = Header(row, cfg.Title or "Dropdown", cfg.Description, 200)
 	local valueLabel = Label(row, "", 12, Fonts.Regular, "SubText", {
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -38, 0, HH / 2),
-		Size = UDim2.fromOffset(180, 16),
+		Position = UDim2.new(1, refreshable and -64 or -38, 0, HH / 2),
+		Size = UDim2.fromOffset(refreshable and 156 or 180, 16),
 		TextXAlignment = Enum.TextXAlignment.Right,
 	})
 	local chevron = Icon(row, "chevron-down", 16, "SubText", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(1, -22, 0, HH / 2),
 	})
+
+	local refreshBtn, refreshIcon
+	if refreshable then
+		refreshBtn = Create("TextButton", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(1, -46, 0, HH / 2),
+			Size = UDim2.fromOffset(24, 24),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+			Parent = row,
+		})
+		refreshIcon = Icon(refreshBtn, "refresh-cw", 14, "SubText", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+		})
+		refreshBtn.MouseEnter:Connect(function()
+			Tween(refreshIcon, { ImageColor3 = Theme.Accent }, TI.Fast)
+		end)
+		refreshBtn.MouseLeave:Connect(function()
+			Tween(refreshIcon, { ImageColor3 = Theme.SubText }, TI.Fast)
+		end)
+	end
 
 	local body = Create("Frame", {
 		BackgroundTransparency = 1,
@@ -1925,7 +1972,8 @@ function Container:AddDropdown(cfg)
 	local buttons = {}
 	local open = false
 	local empty = true
-	local obj = { Type = "Dropdown", Multi = multi }
+	local waiting = cfg.DependsOn ~= nil -- dependent dropdown with no parent choice yet
+	local obj = { Type = "Dropdown", Multi = multi, Dependent = cfg.DependsOn ~= nil }
 	Bind(valueLabel, {
 		TextColor3 = function()
 			return empty and Theme.Muted or Theme.SubText
@@ -1949,7 +1997,7 @@ function Container:AddDropdown(cfg)
 		empty = #p == 0
 		valueLabel.TextColor3 = empty and Theme.Muted or Theme.SubText
 		if #p == 0 then
-			valueLabel.Text = cfg.Placeholder or "None"
+			valueLabel.Text = waiting and (cfg.WaitText or "Choose above first") or (cfg.Placeholder or "None")
 		else
 			if multi then
 				valueLabel.Text = #p <= 2 and table.concat(p, ", ") or (p[1] .. ", " .. p[2] .. " +" .. (#p - 2))
@@ -2117,6 +2165,53 @@ function Container:AddDropdown(cfg)
 		obj:Set(v)
 	end
 
+	-- Replaces the list while keeping selections that are still valid; fires the callback if the value changed.
+	function obj:SetValues(newValues)
+		local before = HttpService:JSONEncode({ obj.Value })
+		obj:Refresh(newValues, true)
+		if HttpService:JSONEncode({ obj.Value }) ~= before then
+			Fire(obj.Callback, obj.Value)
+			Lumen:_Changed()
+		end
+	end
+	-- Re-runs OnRefresh (or the Values function) and applies the result.
+	function obj:RefreshValues()
+		local list
+		if type(cfg.OnRefresh) == "function" then
+			local ok, res = pcall(cfg.OnRefresh, obj)
+			if ok and type(res) == "table" then
+				list = res
+			end
+		elseif type(cfg.Values) == "function" then
+			list = fetchValues()
+		end
+		if list then
+			if cfg.DependsOn then
+				return -- dependent lists come from the parent, not from a refresh
+			end
+			obj:SetValues(list)
+		end
+		if refreshIcon then
+			refreshIcon.Rotation = 0
+			Tween(refreshIcon, { Rotation = 360 }, TI.Slow)
+		end
+	end
+	if refreshBtn then
+		refreshBtn.MouseButton1Click:Connect(function()
+			obj:RefreshValues()
+		end)
+	end
+	if type(cfg.AutoRefresh) == "number" and cfg.AutoRefresh > 0 then
+		task.spawn(function()
+			while row.Parent do
+				task.wait(cfg.AutoRefresh)
+				if open and row.Parent then
+					obj:RefreshValues()
+				end
+			end
+		end)
+	end
+
 	head.MouseButton1Click:Connect(function()
 		obj:Toggle()
 	end)
@@ -2145,6 +2240,53 @@ function Container:AddDropdown(cfg)
 	commit()
 
 	Finish(obj, cfg, self, row, title)
+	if cfg.DependsOn then
+		-- Parent choice -> this list. Map = { [parentValue] = { ... } } or Resolve = function(parentValue, flags).
+		local lastKey
+		local function resolve(pv)
+			local function one(v)
+				if cfg.Map then
+					return cfg.Map[v] or {}
+				elseif type(cfg.Resolve) == "function" then
+					local ok, res = pcall(cfg.Resolve, v, Lumen.Flags)
+					return ok and type(res) == "table" and res or {}
+				end
+				return {}
+			end
+			if type(pv) ~= "table" then
+				return one(pv)
+			end
+			local out, seen = {}, {}
+			for _, v in ipairs(pv) do -- multi-select parent: union of every chosen entry's list
+				for _, item in ipairs(one(v)) do
+					if not seen[item] then
+						seen[item] = true
+						out[#out + 1] = item
+					end
+				end
+			end
+			return out
+		end
+		local function link()
+			local pv = Lumen.Flags[cfg.DependsOn]
+			local key = HttpService:JSONEncode({ pv })
+			if key == lastKey then
+				return
+			end
+			lastKey = key
+			local has = pv ~= nil and not (type(pv) == "table" and next(pv) == nil)
+			waiting = not has
+			obj:SetValues(has and resolve(pv) or {})
+			if not has then
+				obj:Close()
+			end
+			obj:SetDisabled(not has)
+		end
+		table.insert(Deps, { obj = obj, link = link })
+		task.defer(function()
+			Lumen:_EvalDeps()
+		end)
+	end
 	if cfg.Default ~= nil then
 		InitFire(obj)
 	end
@@ -3721,6 +3863,15 @@ function Window:Destroy(instant)
 		if idx then
 			table.remove(Lumen.Windows, idx)
 		end
+		-- the overlay belongs to the UI: it goes away with the last window unless KeepOnClose = true
+		if #Lumen.Windows == 0 then
+			for i = #(Lumen._huds or {}), 1, -1 do
+				local h = Lumen._huds[i]
+				if h and not h.KeepOnClose then
+					h:Destroy()
+				end
+			end
+		end
 		if type(self.OnClose) == "function" then
 			Fire(self.OnClose)
 		end
@@ -4745,7 +4896,7 @@ end
 function Lumen:CreateHud(cfg)
 	cfg = cfg or {}
 	local gui = self:_GetGui()
-	local hud = { Visible = cfg.Visible ~= false, _conns = {}, _fields = {} }
+	local hud = { Visible = cfg.Visible ~= false, KeepOnClose = cfg.KeepOnClose == true, _conns = {}, _fields = {} }
 
 	local frame = Create("Frame", {
 		Name = "Hud",
