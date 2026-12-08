@@ -4,7 +4,7 @@ Lumen UI is a single-file Roblox (Luau) UI library: a dark sidebar window with t
 
 - Library: `LumenUI.lua`
 - Working example: `Example.lua`
-- Version: `Lumen.Version` (1.1.0)
+- Version: `Lumen.Version` (1.0.0)
 
 ---
 
@@ -30,6 +30,7 @@ Lumen UI is a single-file Roblox (Luau) UI library: a dark sidebar window with t
 18. [Theme presets and editor](#18-theme-presets-and-editor)
 19. [Config import and export](#19-config-import-and-export)
 20. [HUD overlay](#20-hud-overlay)
+21. [Dependent dropdowns and refresh](#21-dependent-dropdowns-and-refresh)
 
 ---
 
@@ -78,7 +79,6 @@ Lumen:LoadAutoConfig()    -- call once, after every element exists
 
 -- from a URL you host
 local Lumen = loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
-```
 
 The module returns the `Lumen` table. It creates its own `ScreenGui` on first use (via `gethui()`, then `CoreGui`, then `PlayerGui`, whichever works) with a randomized name.
 
@@ -818,6 +818,8 @@ Hud:Toggle()
 Hud:Destroy()
 ```
 
+The HUD closes together with the UI when the last window is closed or unloaded. Pass `KeepOnClose = true` to keep it on screen after the window is gone. Hiding the window with the toggle key never hides the HUD; use `Hud:SetVisible(false)` or the Settings toggle for that.
+
 The first HUD you create remembers its dragged position in configs (`Lumen_HudPos`). Pass it to the settings tab for an on/off toggle that is saved too:
 
 ```lua
@@ -825,3 +827,60 @@ Window:AddSettingsTab({ Hud = Hud })
 ```
 
 The HUD follows the theme and uses the same accent (or gradient) as the rest of the UI.
+
+---
+
+## 21. Dependent dropdowns and refresh
+
+### Dependent dropdowns
+
+A dropdown can take its list from another element. The parent needs a `Flag`.
+
+```lua
+Tab:AddDropdown({ Title = "Mission type", Values = { "Missions", "Raids" }, Flag = "MissionType" })
+
+Tab:AddDropdown({
+	Title = "Objective",
+	DependsOn = "MissionType",
+	Map = {
+		Missions = { "Collect items", "Defeat the boss" },
+		Raids = { "Clear waves", "Capture point" },
+	},
+	WaitText = "Pick a mission type first",   -- shown while the parent is empty
+	Flag = "MissionObjective",
+})
+```
+
+| Option | Description |
+|---|---|
+| `DependsOn = "Flag"` | Flag of the parent element (dropdown, toggle, textbox, any flag). |
+| `Map = { [parentValue] = list }` | Static lists per parent value. |
+| `Resolve = function(parentValue, flags)` | Computed list instead of `Map`. |
+| `WaitText` | Placeholder while the dropdown is locked. |
+
+Behavior:
+
+- The dropdown is locked (dimmed) until the parent has a value, and its list updates the moment the parent changes.
+- A selection that is still valid after the change is kept; otherwise it is cleared and the callback fires with `nil`.
+- A multi-select parent gives the union of every chosen entry's list.
+- Chains work: a dependent dropdown can be the parent of another one.
+- Configs load parents first, so dependent values restore correctly. Auto-save and import/export work the same way.
+
+### Refresh button and dynamic lists
+
+```lua
+Tab:AddDropdown({
+	Title = "Target player",
+	Values = function()                        -- a function is re-run on every refresh
+		local out = {}
+		for _, p in ipairs(game.Players:GetPlayers()) do out[#out + 1] = p.Name end
+		return out
+	end,
+	Refreshable = true,                        -- shows a refresh icon on the row
+	AutoRefresh = 5,                           -- optional: also refresh every 5 s while open
+	-- OnRefresh = function() return {...} end -- alternative to a Values function
+	Flag = "Target",
+})
+```
+
+Methods: `dropdown:RefreshValues()` (runs `OnRefresh` / the `Values` function), `dropdown:SetValues(list)` (replace the list, keep valid selections, fire the callback if the value changed), and the existing `dropdown:Refresh(list, keep)` (no callback).
