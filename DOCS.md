@@ -3,7 +3,7 @@
 Lumen UI is a single-file Roblox (Luau) UI library: a dark sidebar window with tabs, sections, a full set of controls, notifications, live info cards, theming, Lucide icons, JSON configs with auto-save, and a mobile layout.
 
 - Library: `LumenUI.lua`
-- Working example: `ExampleUI.lua`
+- Working example: `Example.lua`
 - Version: `Lumen.Version` (1.0.0)
 
 ---
@@ -26,6 +26,10 @@ Lumen UI is a single-file Roblox (Luau) UI library: a dark sidebar window with t
 14. [Troubleshooting](#14-troubleshooting)
 15. [Images and carousel](#15-images-and-carousel)
 16. [Animations](#16-animations)
+17. [Tooltips, disabled state and dependencies](#17-tooltips-disabled-state-and-dependencies)
+18. [Theme presets and editor](#18-theme-presets-and-editor)
+19. [Config import and export](#19-config-import-and-export)
+20. [HUD overlay](#20-hud-overlay)
 
 ---
 
@@ -60,7 +64,7 @@ Section:AddSlider({
 	Callback = function(v) print(v) end,
 })
 
-Window:AddSettingsTab()   -- accent color, UI key, scale, config manager
+Window:AddSettingsTab()   -- accent, UI key, scale, themes, config manager, import/export
 Lumen:LoadAutoConfig()    -- call once, after every element exists
 ```
 
@@ -71,6 +75,7 @@ Lumen:LoadAutoConfig()    -- call once, after every element exists
 ## 2. Loading the library
 
 ```lua
+
 -- from a URL you host
 local Lumen = loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
 ```
@@ -124,7 +129,7 @@ local Window = Lumen:CreateWindow(config)
 |---|---|
 | `Window:AddTab(config)` | Create a tab. Returns a [Tab](#4-tabs-and-sections). |
 | `Window:AddTabDivider(text)` | Small uppercase heading between tabs in the sidebar. |
-| `Window:AddSettingsTab(config?)` | Built-in tab with accent color, toggle key, UI scale and the config manager. `config`: `{ Name, Icon }`. |
+| `Window:AddSettingsTab(config?)` | Built-in tab with accent color, toggle key, UI scale, theme editor, config manager and import/export. `config`: `{ Name, Icon, Hud }`. |
 | `Window:SelectTab(tab)` | Switch to a tab. |
 | `Window:SetVisible(bool, instant?)` | Show or hide with the open/close animation (`instant = true` skips it). Also updates the floating button. |
 | `Window:Toggle()` | Flip visibility. |
@@ -499,7 +504,7 @@ Lumen:SetTheme({
 
 Theme keys: `Background`, `Sidebar`, `Card`, `Element`, `ElementHover`, `Stroke`, `Text`, `SubText`, `Muted`, `Accent`, `AccentText`, `ToggleOff`, `Success`, `Warning`, `Danger`.
 
-The settings tab includes a live accent color picker.
+The settings tab includes a live accent color picker, a theme preset dropdown and a full theme editor. See [section 18](#18-theme-presets-and-editor).
 
 ---
 
@@ -567,6 +572,12 @@ getgenv().MyScriptLumen = Lumen
 | `Lumen:Notify(config)` | Show a toast. |
 | `Lumen:SetTheme(table)` | Override theme colors. |
 | `Lumen:SetAccent(Color3)` | Set accent color. |
+| `Lumen:ApplyTheme(name)` | Apply a built-in or added preset (`Lime`, `Midnight`, `Ocean`, `Rose`, `Light`). Returns boolean. |
+| `Lumen:AddTheme(name, colors)` | Register your own preset. Missing keys fall back to `Lime`. |
+| `Lumen:CreateHud(config)` | Create the draggable FPS/ping overlay. Returns a HUD object. |
+| `Lumen.Config:Export()` | Returns a shareable `LUMEN1:...` string of the current settings. |
+| `Lumen.Config:Import(string)` | Applies an exported string. Returns `true` or `false, reason`. |
+| `Lumen.Themes` / `Lumen.ThemeOrder` | Preset tables and their display order. |
 | `Lumen:SetIconLibrary(lib)` | Provide your own Lucide module. |
 | `Lumen:LoadAutoConfig()` | Load autoload/default config. Returns boolean. |
 | `Lumen:GetImage(source, callback)` | Resolve a link/asset to image content. `callback(content, err)`. |
@@ -709,3 +720,108 @@ Lumen:ClearImageCache()
 | Carousel | Eased slide or crossfade, animated dots, fading arrows. |
 | Images | Pulsing placeholder, then fade-in once loaded. |
 | Floating button | Pops in when the window hides. |
+
+---
+
+## 17. Tooltips, disabled state and dependencies
+
+These options work on **every** element (toggle, slider, dropdown, button, keybind, and so on).
+
+| Option | Description |
+|---|---|
+| `Tooltip = "text"` | Hover popup on desktop (after about 0.45 s). On touch, press and hold for half a second; scrolling cancels it. |
+| `Disabled = true` | Row is dimmed and ignores input. Values can still be loaded from configs. |
+| `ShowIf = spec` | Row is hidden until the condition is true. Hidden rows stay hidden while searching. |
+| `EnableIf = spec` | Row is disabled until the condition is true. |
+
+A `spec` can be any of:
+
+```lua
+ShowIf = "Advanced"                     -- the flag "Advanced" is truthy (a toggle that is on, a non-empty multi-select, ...)
+ShowIf = "!Advanced"                    -- the flag is falsy
+ShowIf = { "Mode", "Aggressive" }       -- the flag equals "Aggressive" (for a multi-select: contains "Aggressive")
+ShowIf = { Flag = "Mode", Value = "Aggressive", Not = true }
+EnableIf = function(flags)              -- any logic over Lumen.Flags
+	return (flags.Speed or 0) > 50
+end
+```
+
+Dependencies are re-evaluated whenever any element changes and after a config loads. The flag you point at needs a `Flag` on its element.
+
+Methods on every element: `obj:SetDisabled(bool)`, `obj:SetVisible(bool)`, `obj:SetTooltip(text)`, plus the field `obj.Disabled`. `SetVisible` is the manual override; if the element also has `ShowIf`, the next re-evaluation wins.
+
+---
+
+## 18. Theme presets and editor
+
+Built-in presets: `Lime` (default), `Midnight`, `Ocean`, `Rose`, `Light`.
+
+```lua
+Lumen:ApplyTheme("Midnight")
+
+-- Your own preset. Any key you leave out falls back to Lime.
+Lumen:AddTheme("Sunset", {
+	Background = Color3.fromRGB(32, 24, 26),
+	Accent = Color3.fromRGB(255, 120, 80),
+	Accent2 = Color3.fromRGB(255, 190, 90),
+})
+Lumen:ApplyTheme("Sunset")
+```
+
+Preset keys: `Background`, `Sidebar`, `Card`, `Element`, `ElementHover`, `Stroke`, `Text`, `SubText`, `Muted`, `ToggleOff`, `Accent`, `Accent2`.
+
+**Gradient accent.** Set `Theme.GradientOn = true` (or use the toggle in Settings) and slider fills and the active-tab bar blend from `Accent` to `Accent2`.
+
+**Saved with the config.** The preset name, every color above (except the accent), the gradient switch and `Accent2` are stored in each config under the reserved key `Lumen_Theme`. The accent itself is stored by `Lumen_Accent`. Applying a preset also updates the accent picker, so both stay in sync.
+
+**Settings tab.** `Window:AddSettingsTab()` adds a Theme section with a preset dropdown, color pickers for the main surfaces and text, the gradient toggle and the second accent color. Editing a color switches the dropdown to "Custom".
+
+---
+
+## 19. Config import and export
+
+Share settings as a single text string.
+
+```lua
+local str = Lumen.Config:Export()       -- "LUMEN1:eyJ..." (window size and position are not included)
+setclipboard(str)
+
+local ok, err = Lumen.Config:Import(str)
+if not ok then
+	warn("Import failed: " .. err)
+end
+```
+
+`Import` applies values to the matching flags, skips flags that no longer exist, re-evaluates `ShowIf`/`EnableIf`, and triggers auto-save. It works even when the executor has no file functions.
+
+The Settings tab has a **Share** section: **Export** fills the box and copies to the clipboard when `setclipboard` exists; paste a string into the box and press **Import** to apply it.
+
+---
+
+## 20. HUD overlay
+
+```lua
+local Hud = Lumen:CreateHud({
+	Title = "My Script",
+	ShowFps = true,          -- default true
+	ShowPing = true,         -- default true
+	ShowKeybinds = true,     -- list keybinds that are currently active (Toggle / Hold mode)
+	Draggable = true,        -- default true
+	Position = UDim2.fromOffset(16, 16),
+	Visible = true,
+})
+
+Hud:AddField(function() return "Kills " .. kills end)   -- custom live segment, refreshed twice a second
+Hud:SetTitle("New title")
+Hud:SetVisible(false)
+Hud:Toggle()
+Hud:Destroy()
+```
+
+The first HUD you create remembers its dragged position in configs (`Lumen_HudPos`). Pass it to the settings tab for an on/off toggle that is saved too:
+
+```lua
+Window:AddSettingsTab({ Hud = Hud })
+```
+
+The HUD follows the theme and uses the same accent (or gradient) as the rest of the UI.
