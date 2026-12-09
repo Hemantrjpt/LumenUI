@@ -4490,7 +4490,16 @@ function Lumen:CreateWindow(cfg)
 		Size = UDim2.new(1, 0, 0, 68),
 		Parent = sidebar,
 	})
-	window._sideLogo = Icon(sideHead, cfg.Icon or "zap", 26, "Accent", { Position = UDim2.fromOffset(18, 21) })
+	-- Lucide names are tinted with the accent. Your own image (asset id / link) keeps its real colors,
+	-- unless you pass IconTint = true.
+	local logoIsImage = cfg.Icon ~= nil and (type(cfg.Icon) ~= "string" or cfg.Icon:find("^rbxasset") ~= nil or cfg.Icon:find("^https?://") ~= nil)
+	local logoTint = cfg.IconTint
+	if logoTint == nil then
+		logoTint = not logoIsImage
+	end
+	window._sideLogo = Icon(sideHead, cfg.Icon or "zap", 26, function()
+		return logoTint and Theme.Accent or Color3.new(1, 1, 1)
+	end, { Position = UDim2.fromOffset(18, 21) })
 	local sideText = Create("Frame", {
 		BackgroundTransparency = 1,
 		Size = UDim2.fromScale(1, 1),
