@@ -4813,6 +4813,14 @@ function Lumen:CreateWindow(cfg)
 		btn.ScaleType = fb.ScaleType == "Fit" and Enum.ScaleType.Fit or Enum.ScaleType.Crop
 
 		local logo = fb.Image or cfg.FloatingImage
+		-- No separate floating image? Reuse the window logo when it's an image (asset id / link), drawn full-size.
+		-- Lucide names fall back to a small accent-colored icon in the middle.
+		if logo == nil and cfg.Icon ~= nil then
+			local ic = cfg.Icon
+			if type(ic) == "number" or (type(ic) == "string" and (ic:find("^rbxasset") or ic:find("^https?://"))) then
+				logo = ic
+			end
+		end
 		local fallback
 		local imageToken = 0
 		local function setImage(id)
