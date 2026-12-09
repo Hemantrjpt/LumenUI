@@ -79,6 +79,7 @@ Lumen:LoadAutoConfig()    -- call once, after every element exists
 
 -- from a URL you host
 local Lumen = loadstring(game:HttpGet("https://raw.githubusercontent.com/Hemantrjpt/LumenUI/refs/heads/main/LumenUI.lua"))()
+```
 
 The module returns the `Lumen` table. It creates its own `ScreenGui` on first use (via `gethui()`, then `CoreGui`, then `PlayerGui`, whichever works) with a randomized name.
 
@@ -884,3 +885,31 @@ Tab:AddDropdown({
 ```
 
 Methods: `dropdown:RefreshValues()` (runs `OnRefresh` / the `Values` function), `dropdown:SetValues(list)` (replace the list, keep valid selections, fire the callback if the value changed), and the existing `dropdown:Refresh(list, keep)` (no callback).
+
+---
+
+## 22. Rich text in labels
+
+`AddLabel` and `AddParagraph` (title and content) support Roblox rich text, including after `SetText` / `Set`:
+
+```lua
+local status = Tab:AddLabel("Status: ok")
+status:SetText('Status: <font color="#FF0000">banned</font>')
+status:SetText("Status: <b>online</b> <i>(3 players)</i>")
+```
+
+Color names such as `#FFA500` or `rgb(255,165,0)` both work. Search ignores the tags. If you show text from users or the game (player names, chat), escape `<` and `&` first, because they are read as markup.
+
+---
+
+## 23. Window logo color
+
+The logo in the sidebar header (`Icon` in `CreateWindow`) is tinted with the accent only when it is a Lucide name such as `"zap"`. A custom image (asset id, `rbxassetid://...` or a link) keeps its original colors. Pass `IconTint = true` to force the accent tint on an image, or `IconTint = false` to leave a Lucide icon uncolored.
+
+---
+
+## 24. Floating button logo
+
+The logo is drawn inside the round button and clipped to the circle. It fills the circle by default; use `FloatingButton = { Image = ..., ScaleType = "Fit" }` to show the whole image instead. `Image` can be an asset id or a direct link (downloaded and cached). If an asset id doesn't load within a few seconds, a warning in the output explains it; the usual cause is a Decal id, so use the Image id.
+
+If you don't set `FloatingButton.Image`, the window `Icon` is used when it is an image (asset id or link), at full size in the circle. Lucide names show as a small accent-colored icon instead.
