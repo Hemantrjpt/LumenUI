@@ -4808,29 +4808,9 @@ function Lumen:CreateWindow(cfg)
 		local ring = Stroke(btn, "Accent", 2)
 		ring.Transparency = 0.15
 
-		-- The logo sits in its own round layer inside the ring, so it always fills the circle and never overflows.
-		-- ScaleType: "Crop" (default, fills the circle) or "Fit" (whole image visible with a small margin).
-		local art = Create("ImageLabel", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			ScaleType = fb.ScaleType == "Fit" and Enum.ScaleType.Fit or Enum.ScaleType.Crop,
-			ZIndex = 51,
-			Active = false,
-			Parent = btn,
-		})
-		Create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = art })
-		if fb.ScaleType == "Fit" then
-			Create("UIPadding", {
-				PaddingLeft = UDim.new(0.12, 0),
-				PaddingRight = UDim.new(0.12, 0),
-				PaddingTop = UDim.new(0.12, 0),
-				PaddingBottom = UDim.new(0.12, 0),
-				Parent = art,
-			})
-		end
+		-- The image is drawn by the round button itself (UICorner clips it to the circle).
+		-- ScaleType: "Crop" (default, fills the circle) or "Fit" (whole image visible, may leave empty edges).
+		btn.ScaleType = fb.ScaleType == "Fit" and Enum.ScaleType.Fit or Enum.ScaleType.Crop
 
 		local logo = fb.Image or cfg.FloatingImage
 		local fallback
@@ -4839,7 +4819,7 @@ function Lumen:CreateWindow(cfg)
 			imageToken += 1
 			local mine = imageToken
 			if id == nil or id == "" then
-				art.Image = ""
+				btn.Image = ""
 				if not fallback then
 					fallback = Icon(btn, cfg.Icon or "zap", math.floor(diameter * 0.42), "Accent", {
 						AnchorPoint = Vector2.new(0.5, 0.5),
@@ -4856,11 +4836,19 @@ function Lumen:CreateWindow(cfg)
 					-- external link: download + cache, then show
 					Lumen:GetImage(id, function(content)
 						if mine == imageToken and content then
-							art.Image = content
+							btn.Image = content
+						else
+							warn("[Lumen] floating logo could not be loaded from the link")
 						end
 					end)
 				else
-					art.Image = type(id) == "number" and ("rbxassetid://" .. id) or tostring(id)
+					btn.Image = type(id) == "number" and ("rbxassetid://" .. id) or tostring(id)
+					-- a Decal id (instead of an Image id) or a moderated asset never loads: say so instead of staying blank
+					task.delay(4, function()
+						if mine == imageToken and not btn.IsLoaded then
+							warn("[Lumen] floating logo '" .. tostring(id) .. "' did not load. Use an Image asset id (not a Decal id).")
+						end
+					end)
 				end
 			end
 		end
