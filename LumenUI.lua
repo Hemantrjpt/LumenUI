@@ -1505,11 +1505,12 @@ function Container:AddLabel(text)
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		TextWrapped = true,
+		RichText = true,
 		TextTruncate = Enum.TextTruncate.None,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		LayoutOrder = self:_Next(),
 	})
-	self:_Register(l, text)
+	self:_Register(l, tostring(text or ""):gsub("<[^>]+>", ""))
 	local obj = {}
 	function obj:SetText(t)
 		l.Text = t
@@ -1534,12 +1535,13 @@ function Container:AddParagraph(cfg)
 	Stroke(box, "Stroke")
 	Pad(box, 14, 12, 14, 13)
 	List(box, 4)
-	local t = Label(box, cfg.Title or "", 13, Fonts.Medium, "Text", { LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 17) })
+	local t = Label(box, cfg.Title or "", 13, Fonts.Medium, "Text", { RichText = true, LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 17) })
 	local c = Label(box, cfg.Content or "", 12, Fonts.Regular, "SubText", {
 		LayoutOrder = 2,
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		TextWrapped = true,
+		RichText = true,
 		TextTruncate = Enum.TextTruncate.None,
 		TextYAlignment = Enum.TextYAlignment.Top,
 	})
